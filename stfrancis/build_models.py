@@ -23,9 +23,28 @@ import json
 import os
 import re
 
-STUDY = "/home/arash/Dropbox/St. Francis RTC paper/Exceedance 1m Weir Runs 2026/rt_campaign"
-SRC_RULE = os.path.join(STUDY, "models/R1_f0.50_half_30.2mm/sigma_0_ts_2/model.ohq")
-SRC_PASSIVE = os.path.join(STUDY, "step_check/passive_s0025_half/model.ohq")
+BACKUP_ST_FRANCIS = os.environ.get(
+    "OHQ_STFRANCIS_BACKUP",
+    "/mnt/3rd900/Projects/Dropbox-offline-backup-2026-11-04/St. Francis RTC paper",
+)
+STUDY = os.path.join(BACKUP_ST_FRANCIS, "Exceedance 1m Weir Runs 2026", "rt_campaign")
+
+# Footprint variants from the original residence-time campaign. "half" (f0.50, the as-built
+# area halved) is the one used for all RL/rule/orifice work to date; "quarter" (f0.25, halved
+# again) is Arash's 16 December ask to check whether a smaller, non-over-designed footprint
+# actually produces overflow for PPO to control. Catchment/inflow blocks are identical across
+# variants -- only the Soil/Aggregate_storage_layer/Pond areas and alpha_multiplier differ,
+# baked into the source .ohq files below.
+VARIANTS = {
+    "half": {
+        "rule": os.path.join(STUDY, "models/R1_f0.50_half_30.2mm/sigma_0_ts_2/model.ohq"),
+        "passive": os.path.join(STUDY, "step_check/passive_s0025_half/model.ohq"),
+    },
+    "quarter": {
+        "rule": os.path.join(STUDY, "models/R1_f0.25_quarter_15.1mm/sigma_0_ts_2/model.ohq"),
+        "passive": os.path.join(STUDY, "step_check/passive_s0025/model.ohq"),
+    },
+}
 OLD_RES = "/home/arash/Projects/OHQ-ut-6ac7912/resources/"
 NEW_RES = "/home/arash/Projects/OpenHydroQual/resources/"
 
@@ -46,10 +65,13 @@ def objectives(qlim):
             f"name=Age_Load,object={OUTLET},weight=1"]
 
 
+LIVE_ST_FRANCIS = "/home/arash/Dropbox/St. Francis RTC paper"
+
+
 def clean(lines, qlim):
     out = []
     for ln in lines:
-        ln = ln.rstrip("\n").replace(OLD_RES, NEW_RES)
+        ln = ln.rstrip("\n").replace(OLD_RES, NEW_RES).replace(LIVE_ST_FRANCIS, BACKUP_ST_FRANCIS)
         if (ln.startswith("create objectivefunction") or ln.startswith("create observation")
                 or ln.startswith("create parameter") or ln.startswith("setasparameter")):
             continue
@@ -60,10 +82,12 @@ def clean(lines, qlim):
     return out + objectives(qlim)
 
 
-def build(qlim, outdir):
+def build(qlim, outdir, variant="half"):
+    src_rule = VARIANTS[variant]["rule"]
+    src_passive = VARIANTS[variant]["passive"]
     os.makedirs(outdir, exist_ok=True)
-    rule = clean(open(SRC_RULE).readlines(), qlim)
-    passive = clean(open(SRC_PASSIVE).readlines(), qlim)
+    rule = clean(open(src_rule).readlines(), qlim)
+    passive = clean(open(src_passive).readlines(), qlim)
     valve = [i for i, ln in enumerate(rule) if ln.startswith("create link") and f"name={VALVE}" in ln]
     assert len(valve) == 1, "valve link not found"
     rl = list(rule)
@@ -90,13 +114,17 @@ def build(qlim, outdir):
         with open(os.path.join(outdir, f"{name}.ohq"), "w") as f:
             f.write("\n".join(lines) + "\n")
     meta = {"qlim": qlim, "valve_area": VALVE_AREA, "outlet": OUTLET, "valve": VALVE,
-            "sources": {"rule": SRC_RULE, "passive": SRC_PASSIVE}}
+            "variant": variant, "sources": {"rule": src_rule, "passive": src_passive}}
     json.dump(meta, open(os.path.join(outdir, "meta.json"), "w"), indent=1)
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--qlim", type=float, required=True, help="flow limit for Excess [m^3/d]")
-    ap.add_argument("--out", default=os.path.join(HERE, "models"))
+    ap.add_argument("--variant", choices=sorted(VARIANTS), default="half",
+                     help="footprint variant to build from (default: half, the production one)")
+    ap.add_argument("--out", default=None,
+                     help="output dir (default: stfrancis/models for 'half', stfrancis/models_<variant> otherwise)")
     a = ap.parse_args()
-    build(a.qlim, a.out)
+    out = a.out or os.path.join(HERE, "models" if a.variant == "half" else f"models_{a.variant}")
+    build(a.qlim, out, a.variant)

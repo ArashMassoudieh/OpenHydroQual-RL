@@ -1,0 +1,11 @@
+{
+ "qlim": 50.0,
+ "valve_area": 0.031415000000000005,
+ "outlet": "Catch basin (2) - fixed_head (3)",
+ "valve": "Aggregate_storage_layer (1) - Catch basin (2)",
+ "variant": "quarter",
+ "sources": {
+  "rule": "/mnt/3rd900/Projects/Dropbox-offline-backup-2026-11-04/St. Francis RTC paper/Exceedance 1m Weir Runs 2026/rt_campaign/models/R1_f0.25_quarter_15.1mm/sigma_0_ts_2/model.ohq",
+  "passive": "/mnt/3rd900/Projects/Dropbox-offline-backup-2026-11-04/St. Francis RTC paper/Exceedance 1m Weir Runs 2026/rt_campaign/step_check/passive_s0025/model.ohq"
+ }
+}

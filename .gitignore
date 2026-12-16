@@ -31,6 +31,7 @@ data/raw_merced/
 # St. Francis: compiled kernels (machine-specific; regenerate with ohq_generate),
 # PPO checkpoints (shared separately), scratch output and LaTeX build files
 stfrancis/kernels/
+stfrancis/kernels_quarter/
 stfrancis/work/
 stfrancis/work_*
 stfrancis/**/*.pt
