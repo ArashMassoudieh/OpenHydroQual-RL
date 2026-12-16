@@ -445,7 +445,8 @@ def test_worktree_location_metadata_real_repo_detects_mismatch():
     repo with both aquifolium/ and codegen/ alongside .git), not the RL repo. The declared
     commit is deliberately wrong, so this must report checked=True, matches=False, not
     silently pass."""
-    binary = "/mnt/3rd900/Projects/OpenHydroQual/aquifolium/src/System.cpp"
+    engine = os.environ.get("OHQ_ENGINE_REPO", "/mnt/3rd900/Projects/OpenHydroQual")
+    binary = os.path.join(engine, "aquifolium", "src", "System.cpp")
     result = worktree_location_metadata(binary, "0000000000000000000000000000000000000000")
     assert result["checked"] is True
     assert result["matches"] is False

@@ -54,8 +54,9 @@ def to_params(x):
             for xi, (k, (lo, hi)) in zip(x, BOUNDS.items())}
 
 
-def cmaes(f_batch, x0, sigma0, gens, lam, log):
-    """Plain (mu/mu_w, lambda) CMA-ES."""
+def cmaes(f_batch, x0, sigma0, gens, lam, log, seed=0):
+    """Plain (mu/mu_w, lambda) CMA-ES. `seed` was hardcoded to 0 (Gate C item 6 requires
+    independent restarts with different seeds, which needs this to be a real parameter)."""
     n = len(x0)
     mu = lam // 2
     w = np.log(mu + 0.5) - np.log(np.arange(1, mu + 1))
@@ -68,7 +69,7 @@ def cmaes(f_batch, x0, sigma0, gens, lam, log):
     chin = np.sqrt(n) * (1 - 1 / (4 * n) + 1 / (21 * n * n))
     m, sig = np.array(x0, float), sigma0
     Cm, pc, ps = np.eye(n), np.zeros(n), np.zeros(n)
-    rng = np.random.default_rng(0)
+    rng = np.random.default_rng(seed)
     best = (np.inf, None, None)
     for g in range(gens):
         D2, B = np.linalg.eigh(Cm)
@@ -103,6 +104,8 @@ def main():
     ap.add_argument("--R", type=float, action="append", default=None)
     ap.add_argument("--workers", type=int, default=12)
     ap.add_argument("--gens", type=int, default=40)
+    ap.add_argument("--seed", type=int, default=0, help="CMA-ES RNG seed (Gate C item 6: run "
+                     "several independent restarts with different seeds, not one run)")
     ap.add_argument("--split", choices=sorted(SPLIT_DEFS), default="full",
                     help="tuning window: whole record, 2020-2022 (train) or 2021-2023 (ho2020)")
     a = ap.parse_args()
@@ -120,7 +123,8 @@ def main():
     ref = passive_ref()
     pool = Pool(a.workers)
     for R in a.R or [0.0]:
-        tag = f"R{R:g}{SPLIT}"
+        seed_sfx = f"_seed{a.seed}" if a.what == "rule" and a.seed != 0 else ""
+        tag = f"R{R:g}{SPLIT}{seed_sfx}"
         logf = open(os.path.join(RES, f"{a.what}_{tag}_log.txt"), "w")
 
         def log(s):
@@ -136,7 +140,34 @@ def main():
             for u, r, j in zip(us, rs, J):
                 log(f"opening {u:.5f}  J {j:.5f}  Excess {r['Excess']:.1f}  Age {r['Age_Load']:.1f}")
             i = int(np.argmin(J))
-            out = {"opening": float(us[i]), "J": J[i], "Excess": rs[i]["Excess"], "Age_Load": rs[i]["Age_Load"],
+            # Local refinement (Gate C item 6 / frozen protocol section 6, previously
+            # unimplemented): narrower sweeps around the running optimum, repeated until the
+            # optimum moves <1% between passes. Flat-zero plateaus (R=0, where Excess hits
+            # exactly 0 over a range) make argmin pick the plateau's left edge arbitrarily --
+            # the first pass refines around the full tied-minimum span, not just that one
+            # index, so the result isn't biased by that tie-breaking artifact.
+            tied = [u for u, j in zip(us, J) if j <= J[i] + 1e-12]
+            lo, hi = min(tied), max(tied)
+            if lo == hi:
+                lo, hi = lo * 0.7, hi * 1.3
+            prev_u, cur_u, cur_J, cur_r, passes, history = float(us[i]), None, J[i], rs[i], 0, []
+            while passes < 5:
+                refine_us = np.linspace(lo, hi, 20)
+                refine_rs = pool.map(_eval_orifice, refine_us)
+                refine_J = [score(r, R, ref) for r in refine_rs]
+                ri = int(np.argmin(refine_J))
+                cur_u, cur_J, cur_r = float(refine_us[ri]), refine_J[ri], refine_rs[ri]
+                passes += 1
+                move = abs(cur_u - prev_u) / prev_u if prev_u > 0 else 0.0
+                history.append({"pass": passes, "opening": cur_u, "J": cur_J, "move": move})
+                log(f"refine pass {passes}: {prev_u:.6f} -> {cur_u:.6f}  J {cur_J:.5f}  "
+                    f"move {move:.1%}  {'OK (<1%)' if move < 0.01 else 'refining again'}")
+                if move < 0.01:
+                    break
+                span = hi - lo
+                lo, hi, prev_u = cur_u - span / 4, cur_u + span / 4, cur_u
+            out = {"opening": cur_u, "J": cur_J, "Excess": cur_r["Excess"], "Age_Load": cur_r["Age_Load"],
+                   "coarse_opening": float(us[i]), "coarse_J": J[i], "refinement_passes": history,
                    "sweep": [[float(u), j] for u, j in zip(us, J)]}
         else:
             # the better of the two study optima on this objective is the start
@@ -151,7 +182,7 @@ def main():
                 rs = pool.map(_eval_rule, ps)
                 return np.array([score(r, R, ref) for r in rs]), rs
 
-            Jb, xb, rb = cmaes(f_batch, x0, 1.0, a.gens, 12, log)
+            Jb, xb, rb = cmaes(f_batch, x0, 1.0, a.gens, 12, log, seed=a.seed)
             out = {"params": to_params(xb), "J": float(Jb), "Excess": rb["Excess"], "Age_Load": rb["Age_Load"]}
         out.update({"R": R, "Excess_rel": out["Excess"] / ref["Excess"],
                     "Age_rel": out["Age_Load"] / ref["Age_Load"], "minutes": (time.time() - tic) / 60})

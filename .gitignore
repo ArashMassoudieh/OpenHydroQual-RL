@@ -39,3 +39,4 @@ stfrancis/paper/*.log
 stfrancis/paper/*.out
 stfrancis/paper/*.fls
 stfrancis/paper/*.fdb_latexmk
+.pytest_cache/

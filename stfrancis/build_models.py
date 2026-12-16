@@ -67,9 +67,16 @@ def build(qlim, outdir):
     valve = [i for i, ln in enumerate(rule) if ln.startswith("create link") and f"name={VALVE}" in ln]
     assert len(valve) == 1, "valve link not found"
     rl = list(rule)
+    # No literal "opening=0" at creation time (dropped below; redundant with the Parameter +
+    # setasparameter binding a few lines down, and with the runtime k.set_parameters() call made
+    # before every first run_to()). It is NOT the trigger of the retained "property '=0' does not
+    # exist in 'Aggregate_storage_layer (1) - Catch basin (2)'" warning (confirmed false by hash
+    # evidence, not re-asserted here) and the warning's real effect on the solve is UNKNOWN, not
+    # "cannot enter a solved equation" -- full trace, evidence and the still-open bisection
+    # proposal are in GATE_B_OPENING_WARNING_SOURCE_TRACE_2026-12-03.md (Dropbox, OHQ RL paper).
     rl[valve[0]] = (f"create link;from=Aggregate_storage_layer (1),to=Catch basin (2),type=controlled_orifice,"
                     f"AgeTracker_laplace_1:decay_parameter=0,head_loss_coefficient=1,max_area={VALVE_AREA:.10g},"
-                    f"name={VALVE},opening=0,regularization_head=0.001")
+                    f"name={VALVE},regularization_head=0.001")
     # Parameters: the kernel's runtime handles (set_parameter + apply_parameters)
     rule += ["create parameter;type=Parameter,high=4000,low=10,name=S,prior_distribution=log-normal,value=500",
              "create parameter;type=Parameter,high=0.03,low=1e-06,name=I0,prior_distribution=log-normal,value=0.01",

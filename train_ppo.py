@@ -63,6 +63,29 @@ class ActorCritic(nn.Module):
         return a.numpy(), d.log_prob(a).sum(-1).numpy(), self.value(obs).numpy()
 
 
+def save_checkpoint(model, path, env_name, env_kwargs):
+    """torch.save() alone has no record of what the checkpoint was trained with. A
+    same-dimension, differently-ordered feature list (e.g. stfrancis's env_kwargs["features"])
+    would load without error and silently misalign every observation slot -- a dimension check
+    cannot distinguish a permutation from a match. The sidecar carries the exact env_kwargs
+    (ordered feature list included) the checkpoint was produced under, so a loader can verify
+    order, not just count. Written for every checkpoint, every env, not just stfrancis."""
+    torch.save(model.state_dict(), path)
+    with open(str(path) + ".meta.json", "w") as f:
+        json.dump({"env": env_name, "env_kwargs": env_kwargs}, f, indent=1)
+
+
+def compute_bootstrap(term, trunc, next_obs, model):
+    """A time limit is not a terminal state: the return continues past it, so bootstrap from
+    the critic's value of the next state. A true termination (e.g. a solver failure) ends the
+    return there -- no bootstrap. Extracted from rollout_worker's inner loop so it can be
+    tested directly against the real production decision, not a reimplementation of it."""
+    if trunc and not term:
+        with torch.no_grad():
+            return float(model.value(torch.as_tensor(next_obs[None], dtype=torch.float32))[0])
+    return 0.0
+
+
 def rollout_worker(remote, env_name, seed, hidden, env_kwargs=None):
     """Owns one environment. On each request it loads the current policy weights
     and collects T steps on its own, so a slow simulation step delays only this
@@ -102,12 +125,7 @@ def rollout_worker(remote, env_name, seed, hidden, env_kwargs=None):
             a, logp, v = model.act(obs[None])
             next_obs, r, term, trunc, _ = env.step(np.clip(a[0], -1, 1))
             done = term or trunc
-            # A time limit is not a terminal state: the return continues past it,
-            # so record the critic's value of the last state to bootstrap from.
-            boot = 0.0
-            if trunc and not term:
-                with torch.no_grad():
-                    boot = float(model.value(torch.as_tensor(next_obs[None], dtype=torch.float32))[0])
+            boot = compute_bootstrap(term, trunc, next_obs, model)
             for k, x in zip(out, (obs, a[0], logp[0], v[0], r, float(done), boot)):
                 out[k].append(x)
             ep_ret += r
@@ -187,14 +205,35 @@ def behavior_cloning(model, remotes, args, ret_rms):
           f"exploration std reset to {np.exp(args.bc_log_std):.2f}", flush=True)
 
 
+def resolve_env_kwargs(env_cls, env_kwargs):
+    """Builds one real probe instance of env_cls(**env_kwargs) to read obs/act dims, AND
+    resolves any implicit default the env applies (e.g. sf_env.StFrancisEnv's features=None
+    -> list(FEATURES)) into a concrete value written back into env_kwargs, before that same
+    dict is persisted by save_checkpoint().
+
+    Codex's 19 November 01:47 review: a saved features=None must not mean "whatever the
+    default resolves to when someone later loads this checkpoint" -- the default could drift
+    between save time and evaluation time, silently changing what a legacy features=None
+    sidecar is taken to mean. Resolving it here, once, to the concrete ordered list the real
+    env object just used, means every checkpoint saved from here on carries an unambiguous,
+    time-stable feature order -- never a bare None. Extracted from train() so this specific
+    resolution step is directly testable without spinning up multiprocessing training workers.
+    Generic over any env: only applies to env classes that expose a `.features` attribute
+    (currently just StFrancisEnv); every other env's kwargs pass through unchanged."""
+    probe = env_cls(**env_kwargs)
+    if hasattr(probe, "features"):
+        env_kwargs = dict(env_kwargs, features=list(probe.features))
+    obs_dim, act_dim = probe.observation_space.shape[0], probe.action_space.shape[0]
+    probe.close()
+    return env_kwargs, obs_dim, act_dim
+
+
 def train(args):
     torch.set_num_threads(1)
     torch.manual_seed(args.seed)
     np.random.seed(args.seed)
     env_kwargs = json.loads(args.env_kwargs)
-    probe = ENVS[args.env](**env_kwargs)
-    obs_dim, act_dim = probe.observation_space.shape[0], probe.action_space.shape[0]
-    probe.close()
+    env_kwargs, obs_dim, act_dim = resolve_env_kwargs(ENVS[args.env], env_kwargs)
     model = ActorCritic(obs_dim, act_dim)
     ctx = mp.get_context("spawn")
     remotes, procs = [], []
@@ -221,7 +260,7 @@ def train(args):
         behavior_cloning(model, remotes, args, ret_rms)
     ckpt = lambda u: args.out.replace(".pt", f"_u{u:04d}.pt")
     if args.save_every:
-        torch.save(model.state_dict(), ckpt(0))      # the starting policy (e.g. the cloned rule)
+        save_checkpoint(model, ckpt(0), args.env, env_kwargs)   # the starting policy (e.g. the cloned rule)
     n_updates = args.total_steps // (N * T)
     t_start = time.time()
 
@@ -292,7 +331,7 @@ def train(args):
                 opt.step()
 
         if args.save_every and (update % args.save_every == 0 or update == n_updates):
-            torch.save(model.state_dict(), ckpt(update))
+            save_checkpoint(model, ckpt(update), args.env, env_kwargs)
         recent = finished_returns[-20:]
         steps = update * N * T
         print(f"update {update:3d}/{n_updates}  steps {steps:7d}  "
@@ -306,7 +345,7 @@ def train(args):
         r_.send(("close", None))
     for p in procs:
         p.join(timeout=30)
-    torch.save(model.state_dict(), args.out)
+    save_checkpoint(model, args.out, args.env, env_kwargs)
     print(f"saved policy to {args.out}")
 
 

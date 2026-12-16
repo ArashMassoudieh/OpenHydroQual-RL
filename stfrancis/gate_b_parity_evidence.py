@@ -49,8 +49,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ohq_console_parity import build_evidence, sha256  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ENGINE = "/mnt/3rd900/Projects/OpenHydroQual"
-BACKUP_ST_FRANCIS = "/mnt/3rd900/Projects/Dropbox-offline-backup-2026-11-04/St. Francis RTC paper"
+ENGINE = os.environ.get("OHQ_ENGINE_REPO", "/mnt/3rd900/Projects/OpenHydroQual")
+BACKUP_ST_FRANCIS = os.environ.get(
+    "OHQ_STFRANCIS_BACKUP",
+    "/mnt/3rd900/Projects/Dropbox-offline-backup-2026-11-04/St. Francis RTC paper",
+)
 ENGINE_COMMIT_PINNED = "fc6f53290d932e944a7807e056be7811e845e447"  # declared -- see worktree_location_metadata()
 PATCH_SHA256 = "f27906b79b09070aa38bd072698cb76e351f7a00238c654bb1644ff312e92fed"
 

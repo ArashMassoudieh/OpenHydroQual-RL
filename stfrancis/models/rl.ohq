@@ -104,7 +104,7 @@ create link;from=Catchment (2),to=Soil (4),type=surfacewater_to_soil_link,AgeTra
 create link;from=Aggregate_storage_layer (1),to=Lowersoil_native,type=aggregate_to_soil_link,AgeTracker_laplace_1:decay_parameter=0,name=Aggregate_storage_layer (3) - Lowersoil_native
 create link;from=Upper_ENg_soil,to=Aggregate_storage_layer (1),type=soil_to_aggregate_link,AgeTracker_laplace_1:decay_parameter=0,name=Upper_ENg_soil - Aggregate_storage_layer (1)
 create link;from=Pond (1),to=Catch basin (2),type=wier,AgeTracker_laplace_1:decay_parameter=0,alpha=158976,beta=1.5,crest_elevation=158.2,name=Pond (1) - Catch basin (2)
-create link;from=Aggregate_storage_layer (1),to=Catch basin (2),type=controlled_orifice,AgeTracker_laplace_1:decay_parameter=0,head_loss_coefficient=1,max_area=0.031415,name=Aggregate_storage_layer (1) - Catch basin (2),opening=0,regularization_head=0.001
+create link;from=Aggregate_storage_layer (1),to=Catch basin (2),type=controlled_orifice,AgeTracker_laplace_1:decay_parameter=0,head_loss_coefficient=1,max_area=0.031415,name=Aggregate_storage_layer (1) - Catch basin (2),regularization_head=0.001
 create objectivefunction;type=Objective_Function,exceedance_probability=0.05,expression=_pos(flow-50),method=integrate,name=Excess,object=Catch basin (2) - fixed_head (3),weight=1
 create objectivefunction;type=Objective_Function,exceedance_probability=0.05,expression=AgeTracker_laplace_1:advective_masstransfer,method=integrate,name=Age_Load,object=Catch basin (2) - fixed_head (3),weight=1
 create parameter;type=Parameter,high=1,low=0,name=Opening,prior_distribution=normal,value=0

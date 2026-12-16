@@ -28,6 +28,15 @@ from gymnasium import spaces
 from common import HERE, KERNELS, SPLITS, SPLIT_DEFS, Kernel, indicator, rule_opening, out_index
 
 RES = os.path.join(HERE, "results")
+# Solver-failure terminal penalty. Raised from -10.0 to -100.0 (operational decision, Gate C
+# item 9 review): a FakeKernel adversarial fixture showed -10.0 is not a universal guarantee
+# against "failure is ever preferable to continuing" (a 200x-inflated Age_Load-accumulation
+# rate made continuing cost more than -10.0 over 30 days). -100.0 gives an order-of-magnitude
+# larger margin against uncertainty in the real kernel's actual achievable rates while that is
+# still unmeasured (Gate D). This does not by itself prove the property for the real kernel --
+# see tests/stfrancis/test_kernel_dependent.py for the bound that is currently checkable
+# (Excess, from real orifice geometry) and what remains open (Age_Load, deferred to Gate D).
+FAILURE_PENALTY = -100.0
 # perfect-forecast windows (start, end) in days ahead, as mean rain intensity
 FORECAST_WINDOWS = [(0, 0.125), (0.125, 0.5), (0.5, 1), (1, 3), (3, 7)]
 # observation features (name -> number of values); the default is all of them
@@ -138,7 +147,7 @@ class StFrancisEnv(gym.Env):
         info = {"t": self.t, "opening": u, "u_rule": self.u_rule, "dExcess": dI[0], "dAge": dI[1]}
         if not ok:
             info["solver_failed"] = True
-            return np.zeros(self.observation_space.shape, np.float32), -10.0, True, False, info
+            return np.zeros(self.observation_space.shape, np.float32), FAILURE_PENALTY, True, False, info
         self.u_rule = self.rule_u(self.t)
         reward = -self.reward_scale * float(self.w @ dI)
         return self._obs(), reward, False, self.i >= self.n_steps, info
