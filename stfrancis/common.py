@@ -7,6 +7,10 @@ from forecast import Indicator
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 KERNELS = {m: os.path.join(HERE, "kernels", m, "build", f"libSF_{m}.so") for m in ("rule", "rl", "passive")}
+# quarter-footprint variant (build_models.py --variant quarter): separate compiled kernels,
+# same kind names, suffixed _q by build_models.py's own naming convention.
+KERNELS_QUARTER = {m: os.path.join(HERE, "kernels_quarter", m, "build", f"libSF_{m}_q.so")
+                   for m in ("rule", "rl", "passive")}
 SERIES = os.path.join(HERE, "forecast_series.npz")
 T_START, T_2021, T_SPLIT, T_END = 43831.0, 44197.0, 44927.0, 45291.0   # 2020-01-01, 2021-01-01, 2023-01-01, 2023-12-31
 # T_END is 2023-12-31 at 00:00 (midnight at the *start* of that day), not the end of it -- combined
@@ -117,15 +121,23 @@ def out_index(k):
 
 
 def run_full(kind, params=None, policy=None, dt=1 / 24, record=False, t0=None, t1=None, t_mark=None,
-             t_marks=None):
+             t_marks=None, variant="half"):
     """Run the whole record (or [t0, t1]) on a kernel. kind 'rule'/'passive': params
     are kernel parameters; kind 'rl': policy(t, outputs) -> opening is called
     every dt. Returns objective integrals (and the hourly record).
 
+    variant: "half" (default, unchanged) or "quarter" -- selects KERNELS vs KERNELS_QUARTER,
+    everything else (splits, objective, policy convention) is identical between the two.
+    Any other value raises ValueError rather than silently falling through to quarter
+    (quarter provenance review, 2026-12-17 14:25 EST: "current non-half silently chooses
+    quarter" was a real latent dispatch bug, not just an untested path).
+
     t_mark: single mark point (unchanged, backward compatible) -> res["mark"].
     t_marks: list of mark points (three-way splits need two, not one) -> res["marks"],
     a {mark_time: integrals} dict, one entry per listed mark actually reached."""
-    k = Kernel(KERNELS[kind])
+    if variant not in ("half", "quarter"):
+        raise ValueError(f"variant must be 'half' or 'quarter', got {variant!r}")
+    k = Kernel((KERNELS if variant == "half" else KERNELS_QUARTER)[kind])
     k.initialize()
     if params:
         k.set_parameters(params)

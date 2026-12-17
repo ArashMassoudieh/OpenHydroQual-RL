@@ -29,6 +29,7 @@ STARTS = [{"S": 351.08, "I0": 5.18e-7, "tau_k": 1.583}, {"S": 281.34, "I0": 0.00
 
 
 SPLIT = ""          # "" whole record, "_train" 2020-2022 (set from --split)
+VARIANT = "half"    # "half" (default) or "quarter" -- set from --variant
 
 
 def passive_ref():
@@ -42,11 +43,12 @@ def score(res, R, ref):
 
 
 def _eval_rule(p):
-    return run_full("rule", p, t0=SPLITS[SPLIT][0], t1=SPLITS[SPLIT][1])
+    return run_full("rule", p, t0=SPLITS[SPLIT][0], t1=SPLITS[SPLIT][1], variant=VARIANT)
 
 
 def _eval_orifice(u):
-    return run_full("rl", policy=lambda t, o: u, dt=10.0, t0=SPLITS[SPLIT][0], t1=SPLITS[SPLIT][1])
+    return run_full("rl", policy=lambda t, o: u, dt=10.0, t0=SPLITS[SPLIT][0], t1=SPLITS[SPLIT][1],
+                     variant=VARIANT)
 
 
 def to_params(x):
@@ -108,13 +110,20 @@ def main():
                      "several independent restarts with different seeds, not one run)")
     ap.add_argument("--split", choices=sorted(SPLIT_DEFS), default="full",
                     help="tuning window: whole record, 2020-2022 (train) or 2021-2023 (ho2020)")
+    ap.add_argument("--variant", choices=["half", "quarter"], default="half",
+                    help="footprint variant (build_models.py --variant); quarter results go to "
+                         "a separate results_quarter/ directory, never results/, so they can "
+                         "never collide with or overwrite the half-variant's own archived runs")
     a = ap.parse_args()
-    global SPLIT
+    global SPLIT, VARIANT, RES
     SPLIT = SPLIT_DEFS[a.split]["sfx"]
+    VARIANT = a.variant
+    if VARIANT == "quarter":
+        RES = os.path.join(HERE, "results_quarter")
     os.makedirs(RES, exist_ok=True)
 
     if a.what == "passive":
-        r = run_full("passive", t0=SPLITS[SPLIT][0], t1=SPLITS[SPLIT][1])
+        r = run_full("passive", t0=SPLITS[SPLIT][0], t1=SPLITS[SPLIT][1], variant=VARIANT)
         json.dump({"Excess": r["Excess"], "Age_Load": r["Age_Load"]},
                   open(os.path.join(RES, f"passive{SPLIT}.json"), "w"), indent=1)
         print(r)
