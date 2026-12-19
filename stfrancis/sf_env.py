@@ -25,7 +25,7 @@ import numpy as np
 import gymnasium as gym
 from gymnasium import spaces
 
-from common import HERE, KERNELS, SPLITS, SPLIT_DEFS, Kernel, indicator, rule_opening, out_index
+from common import HERE, KERNELS, KERNELS_QUARTER, SPLITS, SPLIT_DEFS, Kernel, indicator, rule_opening, out_index
 
 RES = os.path.join(HERE, "results")
 # Solver-failure terminal penalty. Raised from -10.0 to -100.0 (operational decision, Gate C
@@ -58,22 +58,26 @@ class StFrancisEnv(gym.Env):
     metadata = {"render_modes": []}
 
     def __init__(self, R=0.0, episode_days=30, dt=1 / 24, u_scale=0.004, u_max=0.03,
-                 reward_scale=100.0, residual=True, split="full", features=None):
+                 reward_scale=100.0, residual=True, split="full", features=None, variant="half"):
         super().__init__()
+        if variant not in ("half", "quarter"):
+            raise ValueError(f"variant must be 'half' or 'quarter', got {variant!r}")
+        self.variant = variant
         self.R, self.T, self.dt = float(R), float(episode_days), float(dt)
         self.n_steps = int(round(self.T / self.dt))
         self.u_scale, self.u_max, self.reward_scale, self.residual = u_scale, u_max, reward_scale, residual
+        res = RES if variant == "half" else os.path.join(HERE, "results_quarter")
         sfx = SPLIT_DEFS[split]["sfx"]
         tag = f"R{self.R:g}{sfx}"
-        rule = json.load(open(os.path.join(RES, f"rule_{tag}.json")))["params"]
+        rule = json.load(open(os.path.join(res, f"rule_{tag}.json")))["params"]
         self.S, self.I0, self.lam = rule["S"], rule["I0"], 1.0 / rule["tau_k"]
-        ref = json.load(open(os.path.join(RES, f"passive{sfx}.json")))
+        ref = json.load(open(os.path.join(res, f"passive{sfx}.json")))
         self.w = np.array([1.0 / ref["Excess"], self.R / ref["Age_Load"]])
-        snap = np.load(os.path.join(RES, f"snapshots_{tag}.npz"))
+        snap = np.load(os.path.join(res, f"snapshots_{tag}.npz"))
         self.snap_t = snap["t"]
         self.snap = {k: snap[k] for k in ("storage", "mass", "limited", "limit_factor")}
 
-        self.k = Kernel(KERNELS["rl"])
+        self.k = Kernel((KERNELS if variant == "half" else KERNELS_QUARTER)["rl"])
         self.ix = out_index(self.k)
         self.obj = [self.k.objectives.index("Excess"), self.k.objectives.index("Age_Load")]
         self.ind = indicator()

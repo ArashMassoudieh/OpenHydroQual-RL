@@ -199,7 +199,7 @@ def _checkpoint_features(ckpt, fallback):
     return saved
 
 
-def rollout(R, ckpt=None, record=False, split="full", features=None, dev_only=False):
+def rollout(R, ckpt=None, record=False, split="full", features=None, dev_only=False, variant="half"):
     """dev_only=True: never simulate into the test window at all, not just avoid using it.
     Starts/stops at the split's own boundary so the test calendar range is never passed to the
     kernel. Requires a split with an actual test window (not "full").
@@ -225,12 +225,12 @@ def rollout(R, ckpt=None, record=False, split="full", features=None, dev_only=Fa
             mark = SPLIT_DEFS[split]["mark"]
             start, end = (mark, T1) if test == "before" else (T0, mark)
             want_marks = []
-        env = StFrancisEnv(R=R, episode_days=end - start, split=split, features=features)
+        env = StFrancisEnv(R=R, episode_days=end - start, split=split, features=features, variant=variant)
         obs, _ = env.reset(options={"start": start})
     else:
         want_marks = list(three_way_marks(split)) if three_way else (
             [SPLIT_DEFS[split]["mark"]] if SPLIT_DEFS[split]["mark"] is not None else [])
-        env = StFrancisEnv(R=R, episode_days=T1 - T0, split=split, features=features)
+        env = StFrancisEnv(R=R, episode_days=T1 - T0, split=split, features=features, variant=variant)
         obs, _ = env.reset(options={"start": T0})
     model = None
     feature_order_verified = None
@@ -282,7 +282,7 @@ def rollout(R, ckpt=None, record=False, split="full", features=None, dev_only=Fa
     return (out, np.array(rec)) if record else out
 
 
-def _job(job, dev_only=False):
+def _job(job, dev_only=False, variant="half"):
     """dev_only=True. Two DIFFERENT strengths of guarantee depending on controller kind --
     stated precisely here, and the exact scope must be repeated wherever this is cited (per the
     revision-4 review: "do not assert never simulates test in report when baseline spin-up
@@ -328,13 +328,14 @@ def _job(job, dev_only=False):
     if three_way:
         t_marks = [internal_mark] if dev_only else list(three_way_marks(split))
     if kind == "rule_native":
-        r = run_full("rule", arg, t0=t0, t1=t1, t_mark=t_mark, t_marks=t_marks)
+        r = run_full("rule", arg, t0=t0, t1=t1, t_mark=t_mark, t_marks=t_marks, variant=variant)
     elif kind == "orifice":
-        r = run_full("rl", policy=lambda t, o: arg, dt=1 / 24, t0=t0, t1=t1, t_mark=t_mark, t_marks=t_marks)
+        r = run_full("rl", policy=lambda t, o: arg, dt=1 / 24, t0=t0, t1=t1, t_mark=t_mark, t_marks=t_marks,
+                     variant=variant)
     elif kind == "passive":
-        r = run_full("passive", t0=t0, t1=t1, t_mark=t_mark, t_marks=t_marks)
+        r = run_full("passive", t0=t0, t1=t1, t_mark=t_mark, t_marks=t_marks, variant=variant)
     else:
-        return rollout(R, arg, split=split, features=features, dev_only=dev_only)
+        return rollout(R, arg, split=split, features=features, dev_only=dev_only, variant=variant)
     out = {"Excess": r["Excess"], "Age_Load": r["Age_Load"], "failed": not r["ok"]}
     if t_marks:
         out["marks"] = {m: {k: r["marks"][m][k] for k in ("Excess", "Age_Load")} for m in t_marks}
@@ -380,7 +381,7 @@ def select_best_checkpoint(table, sel_window):
     return min(ppo, key=lambda t: t[sel_window]["J"]) if ppo else None
 
 
-def run_eval(R, ckpts_glob, split, mode, workers=10, out="", features=None):
+def run_eval(R, ckpts_glob, split, mode, workers=10, out="", features=None, variant="half"):
     """The real CLI dispatch (Gate C revision-4 item 4), extracted from main() so tests can call
     it directly against FakeKernel fixtures rather than re-deriving a copy of its branching.
 
@@ -413,10 +414,13 @@ def run_eval(R, ckpts_glob, split, mode, workers=10, out="", features=None):
     """
     if mode not in ("dev", "final"):
         raise ValueError(f'mode must be "dev" or "final", got {mode!r}')
+    if variant not in ("half", "quarter"):
+        raise ValueError(f"variant must be 'half' or 'quarter', got {variant!r}")
+    res = RES if variant == "half" else os.path.join(HERE, "results_quarter")
     sfx = SPLIT_DEFS[split]["sfx"]
     tag = f"R{R:g}{sfx}"
-    rule = json.load(open(os.path.join(RES, f"rule_{tag}.json")))["params"]
-    orif = json.load(open(os.path.join(RES, f"orifice_{tag}.json")))["opening"]
+    rule = json.load(open(os.path.join(res, f"rule_{tag}.json")))["params"]
+    orif = json.load(open(os.path.join(res, f"orifice_{tag}.json")))["opening"]
     jobs = [("passive", (R, "passive", None, split)),
             ("rule (native)", (R, "rule_native", rule, split)),
             ("rule (hourly)", (R, "ppo", None, split, features)),
@@ -428,7 +432,7 @@ def run_eval(R, ckpts_glob, split, mode, workers=10, out="", features=None):
     for c in ckpt_files:
         jobs.append((f"ppo:{os.path.basename(c)}", (R, "ppo", c, split, _checkpoint_features(c, features))))
     dev_only = mode == "dev" and SPLIT_DEFS[split]["test"] is not None
-    job_fn = partial(_job, dev_only=dev_only)
+    job_fn = partial(_job, dev_only=dev_only, variant=variant)
     with Pool(workers) as pool:
         rs = pool.map(job_fn, [j for _, j in jobs])
     pas = rs[0]
@@ -516,9 +520,12 @@ def main():
         '(read from that run\'s own manifest/summary.json) -- default "" means all 16. A '
         'mismatch between this and the checkpoint\'s real input dimension is rejected before '
         'any simulation runs, not after.'))
+    ap.add_argument("--variant", choices=["half", "quarter"], default="half",
+                    help="footprint variant (build_models.py --variant); quarter reads/writes "
+                         "results_quarter/, never results/")
     a = ap.parse_args()
     features = a.features.split(",") if a.features else None
-    run_eval(a.R, a.ckpts, a.split, a.mode, workers=a.workers, out=a.out, features=features)
+    run_eval(a.R, a.ckpts, a.split, a.mode, workers=a.workers, out=a.out, features=features, variant=a.variant)
 
 
 if __name__ == "__main__":

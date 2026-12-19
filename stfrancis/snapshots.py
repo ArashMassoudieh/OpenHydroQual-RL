@@ -7,17 +7,21 @@ import os
 
 import numpy as np
 
-from common import HERE, KERNELS, SPLIT_DEFS, Kernel, indicator, rule_opening
+from common import HERE, KERNELS, KERNELS_QUARTER, SPLIT_DEFS, Kernel, indicator, rule_opening
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--R", type=float, required=True)
 ap.add_argument("--split", choices=sorted(SPLIT_DEFS), default="full")
+ap.add_argument("--variant", choices=["half", "quarter"], default="half",
+                help="footprint variant (build_models.py --variant); quarter snapshots go to "
+                     "results_quarter/, never results/, matching tune_rule.py's own convention")
 a = ap.parse_args()
 tag = f"R{a.R:g}" + SPLIT_DEFS[a.split]["sfx"]
-res = os.path.join(HERE, "results")
+res = os.path.join(HERE, "results" if a.variant == "half" else "results_quarter")
+os.makedirs(res, exist_ok=True)
 p = json.load(open(os.path.join(res, f"rule_{tag}.json")))["params"]
 ind = indicator()
-k = Kernel(KERNELS["rl"])
+k = Kernel((KERNELS if a.variant == "half" else KERNELS_QUARTER)["rl"])
 k.initialize()
 t, dt, every = k.t_start, 1 / 24, 6
 out = {x: [] for x in ("t", "storage", "mass", "limited", "limit_factor")}
